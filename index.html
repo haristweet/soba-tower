@@ -1,0 +1,942 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>SOBA TOWER</title>
+<style>
+  :root { --border: #6C5EB5; }
+  * { box-sizing: border-box; }
+  html,body { margin:0; height:100%; background:#111; color:#ccc;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  #wrap { min-height:100%; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:10px; padding:12px; }
+  #stage { position:relative; background:var(--border); padding:20px; border-radius:6px;
+    box-shadow:0 0 0 3px #000, 0 8px 30px #000a; line-height:0; }
+  canvas { display:block; image-rendering:pixelated; image-rendering:crisp-edges;
+    width:min(92vw, 720px); height:auto; }
+  /* テキストオーバーレイ（タイトル/ゲームオーバー等はDOMで描画） */
+  #overlay { position:absolute; inset:20px; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:14px; text-align:center;
+    color:#fff; pointer-events:none; }
+  #overlay.hidden { display:none; }
+  #overlay h1 { margin:0; font-size:clamp(28px,7vw,54px); letter-spacing:.14em;
+    color:#B8C76F; text-shadow:3px 3px 0 #352879, 6px 6px 0 #000; }
+  #overlay p  { margin:0; font-size:clamp(13px,3.2vw,20px); letter-spacing:.1em;
+    color:#fff; text-shadow:2px 2px 0 #000; }
+  #overlay .sub { color:#70A4B2; }
+  #overlay .blink { animation: bl 1s steps(2,end) infinite; }
+  @keyframes bl { 50% { opacity:0; } }
+  #help { max-width:720px; font-size:12px; line-height:1.6; color:#9aa; }
+  #help b { color:#B8C76F; }
+  kbd { background:#222; border:1px solid #444; border-bottom-width:2px; border-radius:4px;
+    padding:1px 6px; color:#ddd; font-size:11px; }
+  /* モバイル操作 */
+  #pad { display:none; width:min(92vw,720px); gap:8px; }
+  @media (pointer:coarse) { #pad { display:grid;
+    grid-template-columns:repeat(3,1fr); gap:8px; } }
+  .btn { user-select:none; -webkit-user-select:none; touch-action:none;
+    background:#222; border:1px solid #555; border-bottom-width:3px; border-radius:10px;
+    color:#eee; font-size:18px; padding:16px 0; text-align:center; }
+  .btn:active { background:#333; border-bottom-width:1px; }
+  #pad .a { grid-column:2; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="c" width="320" height="200"></canvas>
+    <div id="overlay">
+      <h1 id="ov-title">SOBA TOWER</h1>
+      <p id="ov-line" class="sub">立ち食いそば・タワー</p>
+      <p id="ov-cta" class="blink">PUSH ENTER / TAP</p>
+    </div>
+  </div>
+  <div id="pad">
+    <div class="btn a" data-k="ArrowUp">▲</div><div></div><div></div>
+    <div class="btn" data-k="ArrowLeft">◀</div>
+    <div class="btn" data-k="fire">七味</div>
+    <div class="btn" data-k="ArrowRight">▶</div>
+    <div class="btn a" data-k="ArrowDown">▼</div>
+  </div>
+  <div id="help">
+    <b>あそびかた</b>
+    <kbd>←</kbd><kbd>→</kbd> 移動　<kbd>↑</kbd><kbd>↓</kbd> はしご　<kbd>Z</kbd>/<kbd>Space</kbd> 七味　<kbd>Enter</kbd> スタート／リスタート　<kbd>M</kbd> ミュート<br>
+    具（麺・かきあげ・海老天）を4分割ぶんぜんぶ踏むと一段落ちる。どんぶりまで落として段を重ねれば完成。全どんぶり完成でステージクリア。
+    落下中の具に<b>ネギ・わかめ</b>を巻き込むと潰せる。七味は敵をしびれさせる（回数制）。
+  </div>
+</div>
+<script>
+"use strict";
+/* =========================================================================
+   SOBA TOWER  —  Commodore 64 実機準拠の立ち食いそば・タワー
+   ------------------------------------------------------------------------
+   ・映像: VIC-II 相当。320x200、固定16色パレット、8x8マルチカラー文字
+           （背景色/MC1/MC2 の3グローバル + セルごとカラーRAM 1色=0..7）、
+           ハードウェアスプライトは最大8枚（24x21 マルチカラー）。
+   ・音:   SID 相当の3音（三角/のこぎり/矩形/ノイズ + ADSR）。
+   ・機構: Data East BurgerTime 準拠の「具を段で落として重ねる」を移植。
+   ========================================================================= */
+
+/* ---------- C64 16色 固定パレット（Pepto/PAL） ---------- */
+const C64 = [
+  [0x00,0x00,0x00],[0xFF,0xFF,0xFF],[0x68,0x37,0x2B],[0x70,0xA4,0xB2],
+  [0x6F,0x3D,0x86],[0x58,0x8D,0x43],[0x35,0x28,0x79],[0xB8,0xC7,0x6F],
+  [0x6F,0x4F,0x25],[0x43,0x39,0x00],[0x9A,0x67,0x59],[0x44,0x44,0x44],
+  [0x6C,0x6C,0x6C],[0x9A,0xD2,0x84],[0x6C,0x5E,0xB5],[0x95,0x95,0x95],
+];
+// 名前
+const BLACK=0,WHITE=1,RED=2,CYAN=3,PURPLE=4,GREEN=5,BLUE=6,YELLOW=7,
+      ORANGE=8,BROWN=9,LTRED=10,DGREY=11,GREY=12,LTGREEN=13,LTBLUE=14,LTGREY=15;
+// Uint32(ABGR) 化
+const PAL = C64.map(([r,g,b]) => (0xFF<<24)|(b<<16)|(g<<8)|r) >>> 0;
+const PAL32 = new Uint32Array(C64.map(([r,g,b]) => ((0xFF<<24)|(b<<16)|(g<<8)|r) >>> 0));
+
+/* ---------- フレームバッファ（320x200） ---------- */
+const SW=320, SH=200, SCALE=3;
+const cvs = document.getElementById('c');
+cvs.width = SW; cvs.height = SH;
+const ctx = cvs.getContext('2d');
+const img = ctx.createImageData(SW, SH);
+const fb  = new Uint32Array(img.data.buffer);   // 直接書き込み用ビュー
+
+function clearFB(colorIdx){ fb.fill(PAL32[colorIdx]); }
+function px2(x,y,colorIdx){ // 2px幅の“ファットピクセル”
+  if(y<0||y>=SH) return;
+  const c = PAL32[colorIdx], o=y*SW+x;
+  if(x>=0&&x<SW) fb[o]=c;
+  if(x+1>=0&&x+1<SW) fb[o+1]=c;
+}
+function px1(x,y,colorIdx){ if(x>=0&&x<SW&&y>=0&&y<SH) fb[y*SW+x]=PAL32[colorIdx]; }
+
+/* =========================================================================
+   文字セット（8x8 マルチカラー）
+   1バイト=4ファットピクセル。ビット対 00/01/10/11 → [背景,MC1,MC2,カラーRAM]
+   glyphMC(rows): rows は '0'..'3' の長さ4文字 × 8行
+   ========================================================================= */
+function glyphMC(rows){
+  const g = new Uint8Array(8);
+  for(let r=0;r<8;r++){
+    let b=0; const s=rows[r];
+    for(let p=0;p<4;p++){ b |= (parseInt(s[p],10)&3) << ((3-p)*2); }
+    g[r]=b;
+  }
+  return g;
+}
+const G = {
+  EMPTY: glyphMC(["0000","0000","0000","0000","0000","0000","0000","0000"]),
+  FLOOR: glyphMC(["1111","3333","3333","2222","0000","0000","0000","0000"]),
+  LADDER:glyphMC(["3003","3003","3333","3003","3003","3333","3003","3003"]),
+  // 具（1セル分の“層”。value: 1=白ハイライト, 2=影, 3=食材色(カラーRAM)）
+  LAYER:   glyphMC(["0000","1111","3333","3333","2222","0000","0000","0000"]),
+  LAYER_L: glyphMC(["0000","0111","3333","3333","3222","0000","0000","0000"]),
+  LAYER_R: glyphMC(["0000","1110","3333","3333","2223","0000","0000","0000"]),
+  // どんぶり（つゆ入り）左/中/右
+  BOWL_L: glyphMC(["3000","3000","3110","3110","3331","3333","0000","0000"]),
+  BOWL_M: glyphMC(["0000","0000","1111","1111","3333","3333","0000","0000"]),
+  BOWL_R: glyphMC(["0003","0003","0113","0113","1333","3333","0000","0000"]),
+  // 背景の飾り（湯気/暖簾の縦線）
+  DECO:  glyphMC(["0000","0100","0010","0000","0001","0010","0000","0000"]),
+};
+
+/* 文字セル描画。colors=[bg,mc1,mc2,cram]。transparent0=true で 00 を透過 */
+function drawCellMC(cx, cy, glyph, cram, transparent0=false){
+  const colors = [VIC.bg, VIC.mc1, VIC.mc2, cram];
+  const ox=cx*8, oy=cy*8;
+  for(let r=0;r<8;r++){
+    const b=glyph[r], y=oy+r;
+    for(let p=0;p<4;p++){
+      const v=(b>>((3-p)*2))&3;
+      if(transparent0 && v===0) continue;
+      px2(ox+p*2, y, colors[v]);
+    }
+  }
+}
+/* 具などを“ピクセル単位のyオフセット”付きで描く（落下アニメ用）。charの見た目のまま */
+function drawGlyphAt(pxX, pxY, glyph, mc0, mc1c, mc2c, cramc){
+  const colors=[mc0,mc1c,mc2c,cramc];
+  for(let r=0;r<8;r++){
+    const b=glyph[r], y=pxY+r;
+    for(let p=0;p<4;p++){
+      const v=(b>>((3-p)*2))&3;
+      if(v===0) continue;                // 落下具は背景透過
+      px2(pxX+p*2, y, colors[v]);
+    }
+  }
+}
+
+/* =========================================================================
+   ハードウェアスプライト（24x21 マルチカラー、最大8枚）
+   author: 21行 × 12文字。'.'/' '=透過、'1'=SMC1(全体), '2'=個別色, '3'=SMC2(全体)
+   ========================================================================= */
+function sprite(rows){
+  // rows: 21 個の length12 文字列
+  return rows.map(s => s.padEnd(12,'.').slice(0,12));
+}
+const SPR = {
+  // コック（右向き）: 白衣/帽=1, 個別色=赤(ネッカチーフ/ボタン)=2, 黒=3
+  chef: sprite([
+    "...1111.....",  // トック（コック帽）
+    "..111111....",
+    "..111111....",
+    "...3333.....",  // 帽の縁
+    "..311113....",  // 顔
+    "..131131....",  // 目
+    "..311113....",
+    "...1221.....",  // ネッカチーフ(赤)
+    "..3111113...",  // 肩
+    ".311111113..",
+    ".111111111..",
+    ".121111121..",  // ボタン(赤)
+    ".111111111..",
+    ".311111113..",
+    "..1111111...",
+    "..11...11...",
+    "..11...11...",
+    "..33...33...",
+    "..33...33...",
+    "............",
+    "............",
+  ]),
+  chefWalk: sprite([
+    "...1111.....",
+    "..111111....",
+    "..111111....",
+    "...3333.....",
+    "..311113....",
+    "..131131....",
+    "..311113....",
+    "...1221.....",
+    "..3111113...",
+    ".311111113..",
+    ".111111111..",
+    ".121111121..",
+    ".111111111..",
+    ".311111113..",
+    "..1111111...",
+    "...11.11....",
+    "..11...11...",
+    ".33.....33..",
+    ".33.....33..",
+    "............",
+    "............",
+  ]),
+  // ネギ（青ねぎ）: 白根=1, 個別色=緑, 黒=3
+  negi: sprite([
+    "....22......",
+    "...222......",
+    "...222......",
+    "..2222......",
+    "..2222......",
+    "..2222......",
+    "..2222......",
+    "..2222......",
+    "..2222......",
+    "..3223......",
+    "..1111......",
+    ".111111.....",
+    ".131131.....",  // 目
+    ".111111.....",
+    ".111111.....",
+    "..1111......",
+    "..1..1......",
+    "..1..1......",
+    ".11..11.....",
+    ".33..33.....",
+    "............",
+  ]),
+  // わかめ（ゆらゆら）: 個別色=わかめ色, 黒=3, 白=1(ハイライト/目)
+  wakame: sprite([
+    "............",
+    "..22..22....",
+    ".2222.222...",
+    ".2222.2222..",
+    "..222.2222..",
+    "..2222222...",
+    ".222222222..",
+    "2222222222..",
+    "222.222.22..",
+    "22.2.2.222..",
+    ".22212122...",  // 目(白)
+    ".222222222..",
+    "..2222222...",
+    "...22222....",
+    "..22.222....",
+    ".222..222...",
+    ".22....22...",
+    ".2......2...",
+    "22......22..",
+    "............",
+    "............",
+  ]),
+  // 七味の煙: 個別色=オレンジ, 白=1, 黒=3
+  spice: sprite([
+    "............",
+    "....11......",
+    "..1..2.1....",
+    ".1.2.2..1...",
+    "..2.222.2...",
+    ".2.22222.1..",
+    "1.2222222...",
+    ".22222222.1.",
+    "1.2222222.2.",
+    ".2.222222...",
+    "..1.222.2.1.",
+    ".2..222..1..",
+    "..1.2.2.....",
+    "...1.2..1...",
+    "....1.......",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+    "............",
+  ]),
+};
+/* スプライト描画。x,y=左上(320x200座標)。flip=左右反転。col=個別色 */
+function drawSprite(rows, x, y, col, flip=false){
+  for(let r=0;r<rows.length;r++){
+    const s=rows[r], yy=y+r;
+    if(yy<0||yy>=SH) continue;
+    for(let i=0;i<12;i++){
+      const c = flip ? s[11-i] : s[i];
+      if(c==='.'||c===' ') continue;
+      const color = c==='1'? VIC.smc1 : c==='2'? col : VIC.smc2;
+      px2(x+i*2, yy, color);
+    }
+  }
+}
+
+/* =========================================================================
+   HUD 用 8x8 フォント（数字と一部英字。PETSCII 相当のヒレス1色）
+   ========================================================================= */
+function glyphHR(rows){ // 8行 × 8文字 '.'/'#'
+  const g=new Uint8Array(8);
+  for(let r=0;r<8;r++){ let b=0; for(let x=0;x<8;x++){ if(rows[r][x]==='#') b|=1<<(7-x);} g[r]=b; }
+  return g;
+}
+const FONT = {};
+(function(){
+  const def = {
+    '0':["  ### ","#   # ","#  ## ","# # # ","##  # ","#   # "," ###  ","      "],
+    '1':["  #   "," ##   ","  #   ","  #   ","  #   ","  #   "," ###  ","      "],
+    '2':[" ###  ","#   # ","    # ","   #  ","  #   "," #    ","##### ","      "],
+    '3':["####  ","    # ","   #  ","  ##  ","    # ","#   # "," ###  ","      "],
+    '4':["   #  ","  ##  "," # #  ","#  #  ","##### ","   #  ","   #  ","      "],
+    '5':["##### ","#     ","####  ","    # ","    # ","#   # "," ###  ","      "],
+    '6':[" ###  ","#     ","#     ","####  ","#   # ","#   # "," ###  ","      "],
+    '7':["##### ","    # ","   #  ","  #   ","  #   ","  #   ","  #   ","      "],
+    '8':[" ###  ","#   # ","#   # "," ###  ","#   # ","#   # "," ###  ","      "],
+    '9':[" ###  ","#   # ","#   # "," #### ","    # ","#   # "," ###  ","      "],
+    'S':[" #### ","#     ","#     "," ###  ","    # ","    # ","####  ","      "],
+    'C':[" ###  ","#   # ","#     ","#     ","#     ","#   # "," ###  ","      "],
+    'O':[" ###  ","#   # ","#   # ","#   # ","#   # ","#   # "," ###  ","      "],
+    'R':["###   ","#  #  ","#  #  ","###   ","# #   ","#  #  ","#  #  ","      "],
+    'E':["####  ","#     ","#     ","###   ","#     ","#     ","####  ","      "],
+    'H':["#  #  ","#  #  ","#  #  ","####  ","#  #  ","#  #  ","#  #  ","      "],
+    'I':[" ###  ","  #   ","  #   ","  #   ","  #   ","  #   "," ###  ","      "],
+    'T':["##### ","  #   ","  #   ","  #   ","  #   ","  #   ","  #   ","      "],
+    'A':["  ##  "," #  # ","#    #","######","#    #","#    #","#    #","      "],
+    'G':[" ###  ","#   # ","#     ","# ##  ","#   # ","#   # "," ###  ","      "],
+    'D':["###   ","#  #  ","#  #  ","#  #  ","#  #  ","#  #  ","###   ","      "],
+    'Y':["#   # ","#   # "," # #  ","  #   ","  #   ","  #   ","  #   ","      "],
+    'L':["#     ","#     ","#     ","#     ","#     ","#     ","####  ","      "],
+    'V':["#   # ","#   # ","#   # ","#   # "," # #  "," # #  ","  #   ","      "],
+    'U':["#   # ","#   # ","#   # ","#   # ","#   # ","#   # "," ###  ","      "],
+    'N':["#   # ","##  # ","# # # ","# # # ","#  ## ","#   # ","#   # ","      "],
+    'P':["###   ","#  #  ","#  #  ","###   ","#     ","#     ","#     ","      "],
+    'B':["###   ","#  #  ","#  #  ","###   ","#  #  ","#  #  ","###   ","      "],
+    'M':["#   # ","## ## ","# # # ","#   # ","#   # ","#   # ","#   # ","      "],
+    'W':["#   # ","#   # ","#   # ","# # # ","# # # ","## ## ","#   # ","      "],
+    '!':["  #   ","  #   ","  #   ","  #   ","  #   ","      ","  #   ","      "],
+    'x':["      ","      ","#   # "," # #  ","  #   "," # #  ","#   # ","      "],
+    ' ':["      ","      ","      ","      ","      ","      ","      ","      "],
+  };
+  for(const k in def) FONT[k]=glyphHR(def[k].map(s=>s.padEnd(8,' ')));
+})();
+function drawText(str, cx, cy, colorIdx){ // セル座標基準、1色
+  for(let i=0;i<str.length;i++){
+    const g=FONT[str[i]]; if(!g) continue;
+    const ox=(cx+i)*8, oy=cy*8;
+    for(let r=0;r<8;r++){ const b=g[r]; for(let x=0;x<8;x++){ if(b&(1<<(7-x))) px1(ox+x,oy+r,colorIdx); } }
+  }
+}
+function num(n, width){ let s=String(Math.max(0,n|0)); while(s.length<width) s='0'+s; return s; }
+
+/* =========================================================================
+   SID 相当 3音シンセ（Web Audio）
+   ========================================================================= */
+const SID = (function(){
+  let ac=null, master=null, muted=false;
+  const V=[null,null,null];   // 3ボイス
+  function ensure(){
+    if(ac) return;
+    ac = new (window.AudioContext||window.webkitAudioContext)();
+    master = ac.createGain(); master.gain.value=0.22; master.connect(ac.destination);
+  }
+  function noise(dur){
+    const n=Math.max(1,(ac.sampleRate*dur)|0), buf=ac.createBuffer(1,n,ac.sampleRate);
+    const d=buf.getChannelData(0); for(let i=0;i<n;i++) d[i]=Math.random()*2-1;
+    const s=ac.createBufferSource(); s.buffer=buf; return s;
+  }
+  // wave: 'tri'|'saw'|'pulse'|'noise'
+  function play(vi, freq, wave, dur, vol, adsr){
+    ensure(); if(muted) return;
+    const t=ac.currentTime;
+    if(V[vi]){ try{V[vi].src.stop(t);}catch(e){} }
+    const g=ac.createGain(); g.connect(master);
+    let src;
+    if(wave==='noise'){ src=noise(dur+0.05); }
+    else { src=ac.createOscillator();
+      src.type = wave==='tri'?'triangle':wave==='saw'?'sawtooth':'square';
+      src.frequency.value=freq; }
+    src.connect(g);
+    const a=adsr?.a??0.005, d=adsr?.d??0.04, s=adsr?.s??0.5, rel=adsr?.r??0.06;
+    const pk=vol;
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(pk, t+a);
+    g.gain.linearRampToValueAtTime(pk*s, t+a+d);
+    g.gain.setValueAtTime(pk*s, t+Math.max(a+d,dur));
+    g.gain.linearRampToValueAtTime(0, t+Math.max(a+d,dur)+rel);
+    src.start(t); src.stop(t+dur+rel+0.02);
+    V[vi]={src,g};
+  }
+  return {
+    play,
+    toggleMute(){ ensure(); muted=!muted; return muted; },
+    isMuted(){ return muted; },
+    resume(){ ensure(); if(ac.state==='suspended') ac.resume(); },
+  };
+})();
+
+/* 音名 → 周波数 */
+const NT = (()=>{ const m={}; const names=['C','Cs','D','Ds','E','F','Fs','G','Gs','A','As','B'];
+  for(let o=1;o<=6;o++) for(let i=0;i<12;i++){ const f=440*Math.pow(2,(o*12+i-57)/12); m[names[i]+o]=f; }
+  m['--']=0; return m; })();
+
+/* 効果音 */
+const SFX = {
+  step(){ SID.play(2, 660, 'pulse', 0.05, 0.5, {a:0.002,d:0.02,s:0.2,r:0.02}); },
+  drop(){ SID.play(2, 220, 'saw', 0.12, 0.6, {a:0.002,d:0.06,s:0.3,r:0.05}); },
+  land(){ SID.play(2, 130, 'pulse', 0.12, 0.7, {a:0.002,d:0.08,s:0.2,r:0.05}); },
+  squash(){ SID.play(2, 80, 'noise', 0.22, 0.8, {a:0.002,d:0.12,s:0.1,r:0.08}); },
+  spray(){ SID.play(2, 1200, 'noise', 0.28, 0.5, {a:0.002,d:0.2,s:0.2,r:0.1}); },
+  bowl(){ [0,1,2].forEach((k,i)=>setTimeout(()=>SID.play(1,[523,659,784][k],'tri',0.18,0.6),i*90)); },
+  die(){ [0,1,2,3].forEach((k,i)=>setTimeout(()=>SID.play(1,[440,392,349,262][k],'saw',0.22,0.6),i*130)); },
+  coin(){ SID.play(1, 988, 'pulse', 0.08, 0.5); },
+};
+
+/* BGM シーケンサ（3音のうち bass=0 / lead=1、drums/SFXは 2 と共有） */
+const BGM = (function(){
+  // 立ち食いそば風のとぼけたループ（16ステップ×数小節）
+  const lead = ['E4','--','G4','A4','G4','--','E4','--','D4','--','E4','G4','A4','--','G4','--',
+                'C5','--','B4','A4','G4','--','E4','--','G4','--','A4','G4','E4','--','D4','--'];
+  const bass = ['A2','--','--','--','E2','--','--','--','F2','--','--','--','G2','--','--','--',
+                'A2','--','--','--','E2','--','--','--','F2','--','G2','--','A2','--','--','--'];
+  let step=0, on=false, frame=0;
+  const STEP_FRAMES=9; // 約 50fps で 1ステップ≒0.18s
+  function reset(){ step=0; frame=0; }
+  function tick(){
+    if(!on) return;
+    if(frame%STEP_FRAMES===0){
+      const l=lead[step%lead.length], b=bass[step%bass.length];
+      if(l!=='--') SID.play(1, NT[l], 'pulse', 0.16, 0.34, {a:0.005,d:0.05,s:0.4,r:0.05});
+      if(b!=='--') SID.play(0, NT[b], 'tri',  0.24, 0.5,  {a:0.005,d:0.06,s:0.6,r:0.06});
+      // ハイハット代わり（3音目は空いてる時だけ）
+      if(step%2===0) SID.play(2, 8000,'noise',0.03,0.12,{a:0.001,d:0.02,s:0.1,r:0.01});
+      step++;
+    }
+    frame++;
+  }
+  return { tick, start(){on=true;reset();}, stop(){on=false;}, reset };
+})();
+
+/* =========================================================================
+   VIC-II レジスタ相当のグローバル色（1画面で共有）
+   ========================================================================= */
+const VIC = {
+  border: LTBLUE, bg: BLACK, mc1: BLUE, mc2: GREY,   // 文字マルチカラーの共有色
+  smc1: WHITE, smc2: BLACK,                          // スプライトマルチカラーの共有色
+};
+
+/* =========================================================================
+   ステージ定義
+   ========================================================================= */
+const CELL=8;
+// プラットフォーム行（cy）と、その間をつなぐはしご
+const LEVELS = [5, 10, 15, 19];        // 足場（上→下）
+const BOWL_ROW = 21;                   // どんぶりの段
+// はしご: {col, top(cy), bottom(cy)}
+const LADDERS = [
+  {col:4,  top:5, bottom:19},
+  {col:13, top:5, bottom:19},
+  {col:26, top:5, bottom:19},
+  {col:35, top:5, bottom:19},
+  {col:9,  top:10, bottom:19}, // 補助
+  {col:30, top:5,  bottom:15}, // 補助
+];
+// 具の列（4セル幅）。各列に 3 具（麺/かきあげ/海老天）を配置
+const ING = { MEN:0, KAKI:1, EBI:2 };
+const INGDEF = [
+  { name:'麺',    cram:YELLOW }, // 麺
+  { name:'かきあげ', cram:ORANGE }, // かきあげ
+  { name:'海老天', cram:LTRED }, // 海老天（衣＋赤）
+];
+// 具1つ = {type, col(左端cell), level(LEVELS/ BOWLのindex), parts[4], falling, py}
+function makeStage(){
+  const cols = [6, 18, 30];   // 各どんぶり列の左端セル
+  const items=[];
+  cols.forEach((cx)=>{
+    // 上から 海老天(L0) / かきあげ(L1) / 麺(L2)
+    items.push({ type:ING.EBI,  col:cx, li:0, parts:[false,false,false,false], falling:false, py:LEVELS[0]*8, landed:false });
+    items.push({ type:ING.KAKI, col:cx, li:1, parts:[false,false,false,false], falling:false, py:LEVELS[1]*8, landed:false });
+    items.push({ type:ING.MEN,  col:cx, li:2, parts:[false,false,false,false], falling:false, py:LEVELS[2]*8, landed:false });
+  });
+  return { cols, items };
+}
+
+/* 落下先の「段」列: LEVELS の各行 + BOWL_ROW。index で管理 */
+const DROP_ROWS = [...LEVELS, BOWL_ROW];   // [5,10,15,19,21]
+
+/* =========================================================================
+   ゲーム状態
+   ========================================================================= */
+const KEY = {};
+const State = { TITLE:0, PLAY:1, CLEAR:2, OVER:3, READY:4 };
+const game = {
+  state: State.TITLE,
+  score:0, hi:0, lives:3, stage:1, spice:3,
+  stageData:null,
+  player:null, enemies:[], spices:[], // 七味エフェクト
+  readyT:0, msgT:0,
+};
+
+function newPlayer(){
+  return { mode:'floor', cy:LEVELS[LEVELS.length-1], x:18*8, col:0, footY:0,
+           face:1, anim:0, alive:true };
+}
+function spawnEnemies(n){
+  const arr=[];
+  const kinds=['negi','wakame'];
+  const startCols=[13,26,4,35];
+  for(let i=0;i<n;i++){
+    arr.push({ kind:kinds[i%2], mode:'ladder', cy:LEVELS[0], x:startCols[i%startCols.length]*8,
+               col:startCols[i%startCols.length], footY:LEVELS[0]*8, face:1,
+               stun:0, dead:false, respawn:0, anim:0 });
+  }
+  return arr;
+}
+
+function startStage(){
+  game.stageData = makeStage();
+  game.player = newPlayer();
+  game.player.footY = game.player.cy*8;
+  game.enemies = spawnEnemies(Math.min(2+game.stage, 4));
+  game.spices=[];
+  game.spice = 3;
+  game.state = State.READY; game.readyT = 60;
+  showOverlay(null);
+}
+
+/* =========================================================================
+   入力
+   ========================================================================= */
+addEventListener('keydown', e=>{
+  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
+  KEY[e.key]=true;
+  if(e.key==='Enter') onStart();
+  if(e.key==='z'||e.key==='Z'||e.key===' ') fire();
+  if(e.key==='m'||e.key==='M'){ const m=SID.toggleMute(); }
+}, {passive:false});
+addEventListener('keyup', e=>{ KEY[e.key]=false; });
+// モバイルパッド
+document.querySelectorAll('#pad .btn').forEach(b=>{
+  const k=b.dataset.k;
+  const dn=ev=>{ ev.preventDefault(); if(k==='fire'){ fire(); } else { KEY[k]=true; } SID.resume(); };
+  const up=ev=>{ ev.preventDefault(); if(k!=='fire') KEY[k]=false; };
+  b.addEventListener('touchstart',dn,{passive:false});
+  b.addEventListener('touchend',up,{passive:false});
+  b.addEventListener('mousedown',dn); b.addEventListener('mouseup',up);
+});
+document.getElementById('stage').addEventListener('click', ()=>{ if(game.state!==State.PLAY) onStart(); });
+
+function onStart(){
+  SID.resume();
+  if(game.state===State.TITLE || game.state===State.OVER){
+    game.score=0; game.lives=3; game.stage=1;
+    BGM.start(); startStage();
+  } else if(game.state===State.CLEAR){
+    game.stage++; BGM.start(); startStage();
+  }
+}
+function fire(){
+  if(game.state!==State.PLAY) return;
+  if(game.spice<=0) return;
+  const p=game.player;
+  game.spice--;
+  SFX.spray();
+  // 目の前に七味の煙を出す
+  const ex = p.x + (p.face>0? 14 : -14);
+  const ey = (p.mode==='floor'? p.cy*8 : p.footY) - 20;
+  game.spices.push({ x:ex, y:ey, t:24 });
+}
+
+/* =========================================================================
+   物理: プラットフォーム/はしご移動
+   ========================================================================= */
+function ladderAt(col){ // その列にあるはしご（複数可）
+  return LADDERS.filter(L=>L.col===col);
+}
+function ladderSpan(col, cy){ // (col,cy)を含むはしごがあるか
+  return LADDERS.find(L=>L.col===col && cy>=L.top && cy<=L.bottom);
+}
+function nearestLadderCol(x){ // 中心xに最も近いはしご列（グラブ判定）
+  const cc = Math.round((x+12-4)/8);
+  const hit = LADDERS.find(L=>L.col===cc);
+  return hit? cc : null;
+}
+
+function moveActor(a, dx, up, down, speed){
+  if(a.mode==='floor'){
+    const cy=a.cy;
+    if(dx!==0){ a.x += dx*speed; a.face = dx>0?1:-1; a.anim+=Math.abs(dx); }
+    // 画面端
+    a.x = Math.max(3*8-4, Math.min(35*8+4- (12*2), a.x));
+    // はしご掴み（中心が近ければ吸着）。ladderセル中心 = col*8+4、プレイヤー中心 = x+12
+    const centerX = a.x+12;
+    if(up||down){
+      let best=null, bd=8.5; // 許容±8px（プレイヤー体幅の半分）
+      for(const L of LADDERS){
+        if(cy<L.top || cy>L.bottom) continue;
+        if(up && cy<=L.top) continue;      // 上れる余地
+        if(down && cy>=L.bottom) continue; // 下れる余地
+        const d=Math.abs(L.col*8+4 - centerX);
+        if(d<bd){ bd=d; best=L; }
+      }
+      if(best){ a.mode='ladder'; a.col=best.col; a.x=best.col*8+4-12; a.footY=cy*8; }
+    }
+  } else { // ladder
+    const L=ladderSpan(a.col, Math.round(a.footY/8));
+    const top=(L?L.top:LEVELS[0])*8, bot=(L?L.bottom:LEVELS[LEVELS.length-1])*8;
+    if(up)   a.footY=Math.max(top, a.footY-speed);
+    if(down) a.footY=Math.min(bot, a.footY+speed);
+    a.anim+= (up||down)?speed:0;
+    // プラットフォーム行に来たら、左右入力で降りる or 端で降りる
+    const cyNow = a.footY/8;
+    const onLevel = LEVELS.includes(Math.round(cyNow)) && Math.abs(cyNow-Math.round(cyNow))<0.2;
+    if(onLevel && (dx!==0)){
+      a.mode='floor'; a.cy=Math.round(cyNow); a.footY=a.cy*8;
+    }
+    if(a.footY<=top){ a.mode='floor'; a.cy=Math.round(top/8); }
+    if(a.footY>=bot){ a.mode='floor'; a.cy=Math.round(bot/8); }
+  }
+}
+
+/* =========================================================================
+   具のロジック
+   ========================================================================= */
+function ingCram(t){ return INGDEF[t].cram; }
+
+function updateIngredients(){
+  const sd=game.stageData;
+  const p=game.player;
+  for(const it of sd.items){
+    if(it.falling){
+      it.py += 3;
+      const targetY = DROP_ROWS[it.li]*8;
+      // 落下中の敵巻き込み
+      squashEnemiesUnder(it);
+      if(it.py >= targetY){
+        it.py = targetY; it.falling=false;
+        it.parts=[false,false,false,false];
+        if(DROP_ROWS[it.li]===BOWL_ROW){ it.landed=true; SFX.land(); checkBowl(it.col); }
+        else SFX.land();
+      }
+      continue;
+    }
+    if(it.landed) continue;
+    // プレイヤーが同じ段でこの具の上を通過 → パート踏み
+    if(p.mode==='floor' && p.cy===DROP_ROWS[it.li]){
+      const cxL=it.col*8, cxR=(it.col+4)*8;
+      const pc=p.x+12;
+      if(pc>=cxL && pc<cxR){
+        const idx=Math.floor((pc-cxL)/8);
+        if(idx>=0&&idx<4 && !it.parts[idx]){ it.parts[idx]=true; SFX.step(); addScore(10); }
+      }
+    }
+    // 4分割ぜんぶ踏んだら一段落とす
+    if(it.parts.every(v=>v)){
+      it.li++; it.falling=true; SFX.drop(); addScore(50);
+    }
+  }
+}
+function squashEnemiesUnder(it){
+  const cxL=it.col*8, cxR=(it.col+4)*8;
+  for(const e of game.enemies){
+    if(e.dead) continue;
+    const ex = (e.mode==='floor'? e.x : e.col*8-4)+12;
+    const ey = (e.mode==='floor'? e.cy*8 : e.footY);
+    if(ex>=cxL && ex<cxR && Math.abs(ey - (it.py+8)) < 10){
+      e.dead=true; e.respawn=120; SFX.squash(); addScore(500);
+      it.li = Math.min(it.li, DROP_ROWS.length-1); // そのまま落下継続
+    }
+  }
+}
+function checkBowl(col){
+  const sd=game.stageData;
+  const inCol = sd.items.filter(i=>i.col===col);
+  if(inCol.every(i=>i.landed)){
+    SFX.bowl(); addScore(1000);
+    // 全どんぶり完成？
+    if(sd.items.every(i=>i.landed)){
+      game.state=State.CLEAR; BGM.stop();
+      addScore(2000);
+      showOverlay('STAGE CLEAR!', 'つぎのどんぶりへ', 'PUSH ENTER / TAP');
+    }
+  }
+}
+
+/* =========================================================================
+   敵 AI
+   ========================================================================= */
+function updateEnemies(){
+  const p=game.player;
+  for(const e of game.enemies){
+    if(e.dead){ e.respawn--; if(e.respawn<=0){ // 再出現
+        e.dead=false; e.mode='ladder'; e.cy=LEVELS[0]; e.col=[13,26][(Math.random()*2)|0];
+        e.x=e.col*8-4; e.footY=LEVELS[0]*8; e.stun=0; }
+      continue; }
+    if(e.stun>0){ e.stun--; continue; }
+    e.anim++;
+    const spd = 1;
+    const pcY = p.mode==='floor'? p.cy : p.footY/8;
+    const ecY = e.mode==='floor'? e.cy : e.footY/8;
+    let dx=0, up=false, down=false;
+    if(Math.abs(pcY-ecY) > 0.3){
+      // 別の段 → はしごへ向かう
+      if(e.mode==='floor'){
+        // 最寄りの、目的方向へ行けるはしご
+        const cands = LADDERS.filter(L=>e.cy>=L.top && e.cy<=L.bottom);
+        let best=null, bd=1e9;
+        for(const L of cands){
+          const goesToward = pcY<ecY ? (e.cy>L.top) : (e.cy<L.bottom);
+          if(!goesToward) continue;
+          const d=Math.abs(L.col*8 - (e.x+12));
+          if(d<bd){ bd=d; best=L; }
+        }
+        if(best){
+          const target=best.col*8-4;
+          if(Math.abs(e.x-target)<=spd){ e.x=target;
+            if(pcY<ecY) up=true; else down=true;
+          } else dx = e.x<target?1:-1;
+        } else { dx = p.x>e.x?1:-1; }
+      } else { // ladder
+        if(pcY<ecY) up=true; else down=true;
+      }
+    } else {
+      // 同じ段 → 横に追う
+      if(e.mode==='ladder'){ // 降りる/上がるを確定
+        const cyNow=Math.round(e.footY/8);
+        if(LEVELS.includes(cyNow)){ e.mode='floor'; e.cy=cyNow; e.footY=cyNow*8; }
+      }
+      dx = p.x>e.x? 1 : (p.x<e.x? -1 : 0);
+    }
+    moveActor(e, dx, up, down, spd);
+    // 七味の煙に触れたらしびれ
+    for(const s of game.spices){
+      const ex=(e.mode==='floor'?e.x:e.col*8-4)+12, ey=(e.mode==='floor'?e.cy*8:e.footY)-8;
+      if(Math.abs(ex-(s.x+12))<16 && Math.abs(ey-(s.y+10))<16){ e.stun=150; }
+    }
+    // プレイヤー接触
+    const ex=(e.mode==='floor'?e.x:e.col*8-4), ey=(e.mode==='floor'?e.cy*8:e.footY)-20;
+    const px_=p.x, py_=(p.mode==='floor'?p.cy*8:p.footY)-20;
+    if(Math.abs(ex-px_)<14 && Math.abs(ey-py_)<16){ playerHit(); }
+  }
+}
+
+function playerHit(){
+  if(game.state!==State.PLAY) return;
+  game.lives--; SFX.die(); BGM.stop();
+  if(game.lives<=0){
+    game.hi=Math.max(game.hi,game.score);
+    game.state=State.OVER;
+    showOverlay('GAME OVER', 'SCORE '+num(game.score,6), 'PUSH ENTER / TAP');
+  } else {
+    // 位置リセット
+    game.state=State.READY; game.readyT=50;
+    game.player=newPlayer(); game.player.footY=game.player.cy*8;
+    game.enemies.forEach((e,i)=>{ e.dead=false; e.stun=0; e.mode='ladder';
+      e.cy=LEVELS[0]; e.col=[13,26,4,35][i%4]; e.x=e.col*8-4; e.footY=LEVELS[0]*8; });
+    showOverlay(null);
+    setTimeout(()=>{ if(game.state===State.READY||game.state===State.PLAY) BGM.start(); }, 400);
+  }
+}
+
+function addScore(n){ game.score+=n; game.hi=Math.max(game.hi,game.score); }
+
+/* =========================================================================
+   更新
+   ========================================================================= */
+function update(){
+  if(game.state===State.READY){
+    game.readyT--; if(game.readyT<=0){ game.state=State.PLAY; BGM.start(); }
+    return;
+  }
+  if(game.state!==State.PLAY) return;
+
+  const p=game.player;
+  let dx=0, up=false, down=false;
+  if(KEY['ArrowLeft']) dx=-1;
+  if(KEY['ArrowRight']) dx=1;
+  if(KEY['ArrowUp']) up=true;
+  if(KEY['ArrowDown']) down=true;
+  moveActor(p, dx, up, down, 1.4);
+
+  updateIngredients();
+  updateEnemies();
+
+  // 七味エフェクト寿命
+  for(const s of game.spices) s.t--;
+  game.spices = game.spices.filter(s=>s.t>0);
+
+  BGM.tick();
+}
+
+/* =========================================================================
+   描画
+   ========================================================================= */
+function drawStageBG(){
+  clearFB(VIC.bg);
+  // 背景の“暖簾”っぽい上辺
+  for(let cx=3;cx<37;cx++) drawCellMC(cx, 2, G.DECO, CYAN);
+  // プラットフォーム
+  for(const cy of LEVELS){
+    for(let cx=3;cx<37;cx++) drawCellMC(cx, cy, G.FLOOR, GREY);
+  }
+  // はしご
+  for(const L of LADDERS){
+    for(let cy=L.top; cy<=L.bottom; cy++) drawCellMC(L.col, cy, G.LADDER, LTGREY);
+  }
+  // どんぶり（各列、4セル幅）
+  for(const cx of game.stageData.cols){
+    drawCellMC(cx,   BOWL_ROW, G.BOWL_L, WHITE);
+    drawCellMC(cx+1, BOWL_ROW, G.BOWL_M, WHITE);
+    drawCellMC(cx+2, BOWL_ROW, G.BOWL_M, WHITE);
+    drawCellMC(cx+3, BOWL_ROW, G.BOWL_R, WHITE);
+  }
+}
+function drawIngredients(){
+  const sd=game.stageData;
+  // どんぶりに積まれた段（landed）は下から積み上げて表示
+  const stackCount={};
+  for(const it of sd.items){
+    const cram=ingCram(it.type);
+    let py=it.py;
+    if(it.landed){
+      const k=it.col; stackCount[k]=(stackCount[k]||0);
+      py=(BOWL_ROW-1)*8 - stackCount[k]*4;   // 少しずつ上へ重なる
+      stackCount[k]++;
+    }
+    // 4セル幅を描画（踏んだパートは少しへこませる）。1=白ハイライト,2=影(茶),3=食材色
+    for(let i=0;i<4;i++){
+      const g = i===0?G.LAYER_L : i===3?G.LAYER_R : G.LAYER;
+      const dip = (!it.falling && !it.landed && it.parts[i]) ? 3 : 0;
+      drawGlyphAt((it.col+i)*8, py+dip, g, VIC.bg, WHITE, BROWN, cram);
+    }
+  }
+}
+
+let spriteBudget=0;
+function drawActors(){
+  spriteBudget=0;
+  const p=game.player;
+  // プレイヤー
+  const walking = (KEY['ArrowLeft']||KEY['ArrowRight']||KEY['ArrowUp']||KEY['ArrowDown']);
+  const pf = (walking && ((p.anim>>2)&1)) ? SPR.chefWalk : SPR.chef;
+  const py = (p.mode==='floor'? p.cy*8 : p.footY) - 20;
+  drawSprite(pf, p.x, py, RED, p.face<0); spriteBudget++;
+  // 敵
+  for(const e of game.enemies){
+    if(e.dead) continue;
+    if(spriteBudget>=8) break;              // VIC-II 実機準拠: 同時8枚まで
+    const ex=(e.mode==='floor'?e.x:e.col*8-4);
+    const ey=(e.mode==='floor'?e.cy*8:e.footY)-20;
+    if(e.kind==='negi') drawSprite(SPR.negi, ex, ey, e.stun>0?WHITE:GREEN, e.face<0);
+    else                drawSprite(SPR.wakame, ex, ey, e.stun>0?WHITE:LTGREEN, e.face<0);
+    spriteBudget++;
+  }
+  // 七味の煙
+  for(const s of game.spices){
+    if(spriteBudget>=8) break;
+    drawSprite(SPR.spice, s.x, s.y, ORANGE); spriteBudget++;
+  }
+}
+function drawHUD(){
+  // 上段
+  drawText('SCORE', 3, 0, WHITE);   drawText(num(game.score,6), 9, 0, YELLOW);
+  drawText('HI', 24, 0, WHITE);     drawText(num(game.hi,6), 27, 0, CYAN);
+  // 下段: STAGE / 残機 / 七味
+  drawText('STAGE', 3, 24, WHITE);  drawText(num(game.stage,2), 9, 24, LTGREEN);
+  // 残機（コック頭のミニ表示は省略、数字で）
+  drawText('I', 16, 24, RED);       drawText(num(game.lives,1), 17, 24, WHITE);
+  drawText('S', 24, 24, ORANGE);    drawText('x', 25, 24, WHITE); drawText(num(game.spice,1), 26, 24, WHITE);
+}
+
+function present(){
+  ctx.putImageData(img, 0, 0);
+}
+
+/* =========================================================================
+   オーバーレイ（DOM）
+   ========================================================================= */
+const ov=document.getElementById('overlay');
+const ovT=document.getElementById('ov-title'), ovL=document.getElementById('ov-line'), ovC=document.getElementById('ov-cta');
+function showOverlay(title, line, cta){
+  if(title===null){ ov.classList.add('hidden'); return; }
+  ov.classList.remove('hidden');
+  ovT.textContent=title; ovL.textContent=line||''; ovC.textContent=cta||'';
+}
+
+/* =========================================================================
+   メインループ（固定 50Hz 相当）
+   ========================================================================= */
+let acc=0, last=performance.now();
+const STEP=1000/50;
+function loop(now){
+  acc += now-last; last=now;
+  let guard=0;
+  while(acc>=STEP && guard<4){ update(); acc-=STEP; guard++; }
+  // 描画
+  if(game.state===State.TITLE){
+    drawTitleScreen();
+  } else {
+    drawStageBG();
+    drawIngredients();
+    drawActors();
+    drawHUD();
+    if(game.state===State.READY){ drawText('READY', 17, 12, WHITE); }
+  }
+  present();
+  requestAnimationFrame(loop);
+}
+
+function drawTitleScreen(){
+  clearFB(VIC.bg);
+  // 背景の段とどんぶりを飾りで
+  game.stageData = game.stageData || makeStage();
+  for(const cy of LEVELS) for(let cx=3;cx<37;cx++) drawCellMC(cx,cy,G.FLOOR,GREY);
+  for(const cx of game.stageData.cols){
+    drawCellMC(cx,BOWL_ROW,G.BOWL_L,WHITE); drawCellMC(cx+1,BOWL_ROW,G.BOWL_M,WHITE);
+    drawCellMC(cx+2,BOWL_ROW,G.BOWL_M,WHITE); drawCellMC(cx+3,BOWL_ROW,G.BOWL_R,WHITE);
+  }
+  // タイトルは DOM オーバーレイが担当
+}
+
+/* 起動 */
+showOverlay('SOBA TOWER', '立ち食いそば・タワー', 'PUSH ENTER / TAP');
+game.state=State.TITLE;
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
