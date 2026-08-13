@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>SOBA TOWER</title>
-<!-- v0.1.3 -->
+<!-- v0.1.4 -->
 
 <style>
   :root { --border: #6C5EB5; }
@@ -713,8 +713,8 @@ function moveActor(a, dx, up, down, speed){
   if(a.mode==='floor'){
     const cy=a.cy;
     if(dx!==0){ a.x += dx*speed; a.face = dx>0?1:-1; a.anim+=Math.abs(dx); }
-    // 画面端
-    a.x = Math.max(3*8-4, Math.min(35*8+4- (12*2), a.x));
+    // 画面端（右端は一番右のはしご col35 の中心=284 に届くよう x<=272 まで許可）
+    a.x = Math.max(2*8, Math.min(37*8-24, a.x));
     // はしご掴み（中心が近ければ吸着）。ladderセル中心 = col*8+4、プレイヤー中心 = x+12
     const centerX = a.x+12;
     if(up||down){
@@ -737,7 +737,8 @@ function moveActor(a, dx, up, down, speed){
     // プラットフォーム行に来たら、左右入力で降りる or 端で降りる
     const cyNow = a.footY/8;
     const onLevel = LEVELS.includes(Math.round(cyNow)) && Math.abs(cyNow-Math.round(cyNow))<0.2;
-    if(onLevel && (dx!==0)){
+    // はしごに乗っている間は縦を優先。↑↓を押していない時に横入力で初めて降りる
+    if(onLevel && dx!==0 && !up && !down){
       a.mode='floor'; a.cy=Math.round(cyNow); a.footY=a.cy*8;
     }
     if(a.footY<=top){ a.mode='floor'; a.cy=Math.round(top/8); }
