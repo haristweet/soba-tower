@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>SOBA TOWER</title>
-<!-- v0.1.1 -->
+<!-- v0.1.2 -->
 
 <style>
   :root { --border: #6C5EB5; }
@@ -133,6 +133,7 @@ const G = {
   LAYER:   glyphMC(["0000","1111","3333","3333","2222","0000","0000","0000"]),
   LAYER_L: glyphMC(["0000","0111","3333","3333","3222","0000","0000","0000"]),
   LAYER_R: glyphMC(["0000","1110","3333","3333","2223","0000","0000","0000"]),
+  LAYER_FLAT: glyphMC(["0000","0000","0000","1111","3333","2222","0000","0000"]), // 着地スカッシュ(平たい)
   // どんぶり（つゆ入り）左/中/右
   BOWL_L: glyphMC(["3000","3000","3110","3110","3331","3333","0000","0000"]),
   BOWL_M: glyphMC(["0000","0000","1111","1111","3333","3333","0000","0000"]),
@@ -180,6 +181,7 @@ const SPR = {
   // walk[0]=脚そろえ / walk[1]=踏み出し、climb[0/1]=手を上げてはしご
   chef: {
     walk: [
+      // A=接地(そろえ)
       sprite([
         "...1111.....","..111111....","..111111....","...3333.....",
         "..311113....","..131131....","..311113....","...1221.....",
@@ -187,12 +189,29 @@ const SPR = {
         ".111111111..",".311111113..","..1111111...","..111111....",
         "..11..11....","..11..11....","..11..11....",".333..333...","............",
       ]),
+      // B=通過(中央寄せ)
       sprite([
         "...1111.....","..111111....","..111111....","...3333.....",
         "..311113....","..131131....","..311113....","...1221.....",
         "..3111113...",".311111113..",".111111111..",".121111121..",
         ".111111111..",".311111113..","..1111111...","..111111....",
-        "...1111.....","..11..11....",".11....11...",".33....33...","............",
+        "...1111.....","...1..1.....","..11..11....",".33...33....","............",
+      ]),
+      // C=踏み出し(開き)
+      sprite([
+        "...1111.....","..111111....","..111111....","...3333.....",
+        "..311113....","..131131....","..311113....","...1221.....",
+        "..3111113...",".311111113..",".111111111..",".121111121..",
+        ".111111111..",".311111113..","..1111111...","..111111....",
+        "..11..11....",".11....11...",".11....11...","33......33..","............",
+      ]),
+      // B'=通過(=B をもう一度で4相サイクル)
+      sprite([
+        "...1111.....","..111111....","..111111....","...3333.....",
+        "..311113....","..131131....","..311113....","...1221.....",
+        "..3111113...",".311111113..",".111111111..",".121111121..",
+        ".111111111..",".311111113..","..1111111...","..111111....",
+        "...1111.....","...1..1.....","..11..11....",".33...33....","............",
       ]),
     ],
     climb: [
@@ -209,6 +228,38 @@ const SPR = {
         "11.1111.11..",".1.1111.1...","...1111.....","...1111.....",
         "..111111....","..111111....","..111111....","..11..11....",
         "..11..11....","..11...1....","..11...11...","..33....3...","............",
+      ]),
+    ],
+    // 七味ふり: 右腕を前に出し、先に七味缶(赤)
+    throw: sprite([
+      "...1111.....","..111111....","..111111....","...3333.....",
+      "..311113....","..131131....","..311113....","...1221.....",
+      "..311111.22.",".3111111.2..",".1111111....",".1211111....",
+      ".1111111....",".3111113....","..111111....","..11..11....",
+      "..11..11....","..11..11....",".33...33....","............","............",
+    ]),
+    // やられ(バタッ): 0=のけぞり 1=傾き 2=倒れる
+    die: [
+      sprite([
+        "1.11111.1...",".111111.1...","..111111....","...3333.....",
+        "..333333....","..311113....","...1221.....","..3111113...",
+        ".311111113..",".111111111..",".121111121..",".111111111..",
+        ".311111113..","..1111111...","..11..11....","..11..11....",
+        ".33...33....","............","............","............","............",
+      ]),
+      sprite([
+        "............","1.11111.....",".1111111....","..111111....",
+        "...3333.....","..333333....","..3111113...",".111111113..",
+        ".121111121..",".111111111..",".311111113..",".111111.....",
+        "..1111......","..11.11.....",".33..33.....","............",
+        "............","............","............","............","............",
+      ]),
+      sprite([
+        "............","............","............","............",
+        "............","............","............","............",
+        "............",".33.......3.","31111111133.","31111111113.",
+        ".111111111..","..33....33..","............","............",
+        "............","............","............","............","............",
       ]),
     ],
   },
@@ -282,30 +333,38 @@ const SPR = {
       ]),
     ],
   },
-  // 七味の煙: 個別色=オレンジ, 白=1, 黒=3
-  spice: sprite([
-    "............",
-    "....11......",
-    "..1..2.1....",
-    ".1.2.2..1...",
-    "..2.222.2...",
-    ".2.22222.1..",
-    "1.2222222...",
-    ".22222222.1.",
-    "1.2222222.2.",
-    ".2.222222...",
-    "..1.222.2.1.",
-    ".2..222..1..",
-    "..1.2.2.....",
-    "...1.2..1...",
-    "....1.......",
-    "............",
-    "............",
-    "............",
-    "............",
-    "............",
-    "............",
+  // 敵の潰れ(平たいスプラット。色は敵の個別色で着色)
+  squash: sprite([
+    "............","............","............","............",
+    "............","............","............","............",
+    "............","............","............","............",
+    "...222222...",".2222222222.","22.2222.222.","2..2..2..2.2",
+    "............","............","............","............","............",
   ]),
+  // 七味の煙: 小→大→拡散の3コマ。個別色=オレンジ, 白=1
+  spicePuff: [
+    sprite([
+      "............","............","............","............",
+      ".....11.....","....1221....","....2222....","....1221....",
+      ".....11.....","............","............","............",
+      "............","............","............","............",
+      "............","............","............","............","............",
+    ]),
+    sprite([
+      "............","....11......","..1..2.1....",".1.2.2..1...",
+      "..2.222.2...",".2.22222.1..","1.2222222...",".22222222.1.",
+      "1.2222222.2.",".2.222222...","..1.222.2.1.",".2..222..1..",
+      "..1.2.2.....","...1.2..1...","....1.......","............",
+      "............","............","............","............","............",
+    ]),
+    sprite([
+      "1..2....2.1.",".2..2222..2.","..22222222.1","2.22222222.2",
+      "1.2.2222.2..",".2..2..2...1","2...1..2..2.",".1..2...1...",
+      "..2...1..2..","...1......1.","............","............",
+      "............","............","............","............",
+      "............","............","............","............","............",
+    ]),
+  ],
 };
 /* スプライト描画。x,y=左上(320x200座標)。flip=左右反転。col=個別色 */
 function drawSprite(rows, x, y, col, flip=false){
@@ -502,9 +561,9 @@ function makeStage(){
   const items=[];
   cols.forEach((cx)=>{
     // 上から 海老天(L0) / かきあげ(L1) / 麺(L2)
-    items.push({ type:ING.EBI,  col:cx, li:0, parts:[false,false,false,false], falling:false, py:LEVELS[0]*8, landed:false });
-    items.push({ type:ING.KAKI, col:cx, li:1, parts:[false,false,false,false], falling:false, py:LEVELS[1]*8, landed:false });
-    items.push({ type:ING.MEN,  col:cx, li:2, parts:[false,false,false,false], falling:false, py:LEVELS[2]*8, landed:false });
+    items.push({ type:ING.EBI,  col:cx, li:0, parts:[false,false,false,false], falling:false, py:LEVELS[0]*8, landed:false, squashT:0 });
+    items.push({ type:ING.KAKI, col:cx, li:1, parts:[false,false,false,false], falling:false, py:LEVELS[1]*8, landed:false, squashT:0 });
+    items.push({ type:ING.MEN,  col:cx, li:2, parts:[false,false,false,false], falling:false, py:LEVELS[2]*8, landed:false, squashT:0 });
   });
   return { cols, items };
 }
@@ -527,7 +586,7 @@ const game = {
 
 function newPlayer(){
   return { mode:'floor', cy:LEVELS[LEVELS.length-1], x:18*8, col:0, footY:0,
-           face:1, anim:0, alive:true };
+           face:1, anim:0, alive:true, dying:0, throwT:0 };
 }
 function spawnEnemies(n){
   const arr=[];
@@ -536,7 +595,7 @@ function spawnEnemies(n){
   for(let i=0;i<n;i++){
     arr.push({ kind:kinds[i%2], mode:'ladder', cy:LEVELS[0], x:startCols[i%startCols.length]*8,
                col:startCols[i%startCols.length], footY:LEVELS[0]*8, face:1,
-               stun:0, dead:false, respawn:0, anim:0 });
+               stun:0, dead:false, respawn:0, anim:0, squashT:0 });
   }
   return arr;
 }
@@ -585,10 +644,12 @@ function onStart(){
 }
 function fire(){
   if(game.state!==State.PLAY) return;
-  if(game.spice<=0) return;
   const p=game.player;
+  if(p.dying>0) return;
+  if(game.spice<=0) return;
   game.spice--;
   SFX.spray();
+  p.throwT = 12;                     // 七味ふりモーション
   // 目の前に七味の煙を出す
   const ex = p.x + (p.face>0? 14 : -14);
   const ey = (p.mode==='floor'? p.cy*8 : p.footY) - 20;
@@ -655,6 +716,7 @@ function updateIngredients(){
   const sd=game.stageData;
   const p=game.player;
   for(const it of sd.items){
+    if(it.squashT>0) it.squashT--;
     if(it.falling){
       it.py += 3;
       const targetY = DROP_ROWS[it.li]*8;
@@ -663,12 +725,13 @@ function updateIngredients(){
       if(it.py >= targetY){
         it.py = targetY; it.falling=false;
         it.parts=[false,false,false,false];
+        it.squashT=8;                                 // 着地スカッシュ
         if(DROP_ROWS[it.li]===BOWL_ROW){ it.landed=true; SFX.land(); checkBowl(it.col); }
         else SFX.land();
       }
       continue;
     }
-    if(it.landed) continue;
+    if(it.landed){ continue; }
     // プレイヤーが同じ段でこの具の上を通過 → パート踏み
     if(p.mode==='floor' && p.cy===DROP_ROWS[it.li]){
       const cxL=it.col*8, cxR=(it.col+4)*8;
@@ -691,7 +754,7 @@ function squashEnemiesUnder(it){
     const ex = (e.mode==='floor'? e.x : e.col*8-4)+12;
     const ey = (e.mode==='floor'? e.cy*8 : e.footY);
     if(ex>=cxL && ex<cxR && Math.abs(ey - (it.py+8)) < 10){
-      e.dead=true; e.respawn=120; SFX.squash(); addScore(500);
+      e.dead=true; e.respawn=120; e.squashT=36; SFX.squash(); addScore(500);
       it.li = Math.min(it.li, DROP_ROWS.length-1); // そのまま落下継続
     }
   }
@@ -716,7 +779,7 @@ function checkBowl(col){
 function updateEnemies(){
   const p=game.player;
   for(const e of game.enemies){
-    if(e.dead){ e.respawn--; if(e.respawn<=0){ // 再出現
+    if(e.dead){ if(e.squashT>0) e.squashT--; e.respawn--; if(e.respawn<=0){ // 再出現
         e.dead=false; e.mode='ladder'; e.cy=LEVELS[0]; e.col=[13,26][(Math.random()*2)|0];
         e.x=e.col*8-4; e.footY=LEVELS[0]*8; e.stun=0; }
       continue; }
@@ -770,7 +833,14 @@ function updateEnemies(){
 
 function playerHit(){
   if(game.state!==State.PLAY) return;
-  game.lives--; SFX.die(); BGM.stop();
+  const p=game.player;
+  if(p.dying>0) return;
+  p.dying = 72;              // バタッ…と倒れるアニメ時間
+  p.throwT = 0;
+  SFX.die(); BGM.stop();
+}
+function resolveDeath(){
+  game.lives--;
   if(game.lives<=0){
     game.hi=Math.max(game.hi,game.score);
     game.state=State.OVER;
@@ -779,7 +849,7 @@ function playerHit(){
     // 位置リセット
     game.state=State.READY; game.readyT=50;
     game.player=newPlayer(); game.player.footY=game.player.cy*8;
-    game.enemies.forEach((e,i)=>{ e.dead=false; e.stun=0; e.mode='ladder';
+    game.enemies.forEach((e,i)=>{ e.dead=false; e.stun=0; e.squashT=0; e.mode='ladder';
       e.cy=LEVELS[0]; e.col=[13,26,4,35][i%4]; e.x=e.col*8-4; e.footY=LEVELS[0]*8; });
     showOverlay(null);
     setTimeout(()=>{ if(game.state===State.READY||game.state===State.PLAY) BGM.start(); }, 400);
@@ -799,6 +869,17 @@ function update(){
   if(game.state!==State.PLAY) return;
 
   const p=game.player;
+
+  // やられ中: 入力も敵も止め、倒れアニメだけ進める
+  if(p.dying>0){
+    p.dying--;
+    for(const s of game.spices) s.t--;
+    game.spices = game.spices.filter(s=>s.t>0);
+    if(p.dying<=0) resolveDeath();
+    return;
+  }
+  if(p.throwT>0) p.throwT--;
+
   let dx=0, up=false, down=false;
   if(KEY['ArrowLeft']) dx=-1;
   if(KEY['ArrowRight']) dx=1;
@@ -851,11 +932,15 @@ function drawIngredients(){
       py=(BOWL_ROW-1)*8 - stackCount[k]*4;   // 少しずつ上へ重なる
       stackCount[k]++;
     }
-    // 4セル幅を描画（踏んだパートは少しへこませる）。1=白ハイライト,2=影(茶),3=食材色
+    // 4セル幅を描画。1=白ハイライト,2=影(茶),3=食材色
+    const squashing = it.squashT>0 && !it.falling;
     for(let i=0;i<4;i++){
-      const g = i===0?G.LAYER_L : i===3?G.LAYER_R : G.LAYER;
-      const dip = (!it.falling && !it.landed && it.parts[i]) ? 3 : 0;
-      drawGlyphAt((it.col+i)*8, py+dip, g, VIC.bg, WHITE, BROWN, cram);
+      let g = i===0?G.LAYER_L : i===3?G.LAYER_R : G.LAYER;
+      let yoff = 0;
+      if(squashing){ g = G.LAYER_FLAT; }                                   // 着地でぺしゃっ
+      else if(it.falling){ yoff = ((Math.floor(it.py/3)+i)&1) ? 1 : 0; }   // 落下中の波打ち
+      else if(!it.landed && it.parts[i]){ yoff = 3; }                      // 踏んでへこむ
+      drawGlyphAt((it.col+i)*8, py+yoff, g, VIC.bg, WHITE, BROWN, cram);
     }
   }
 }
@@ -866,33 +951,53 @@ const FOOT = { chef:19, negi:16, wakame:18 };
 function drawActors(){
   spriteBudget=0;
   const p=game.player;
-  // プレイヤー
-  const climbing = p.mode==='ladder';
-  const movingH = (KEY['ArrowLeft']||KEY['ArrowRight']);
-  const frame = (p.anim>>2)&1;
-  let pf;
-  if(climbing) pf = SPR.chef.climb[frame];
-  else         pf = SPR.chef.walk[ movingH ? frame : 0 ];
-  const py = (climbing ? p.footY : p.cy*8) - FOOT.chef;
-  drawSprite(pf, p.x, py, RED, climbing ? false : p.face<0); spriteBudget++;
-  // 敵
+  // ---- プレイヤー ----
+  const phase = (p.anim>>2);
+  const pBase = (p.mode==='ladder' ? p.footY : p.cy*8) - FOOT.chef;
+  let pf, pflip=p.face<0, py=pBase;
+  if(p.dying>0){
+    const prog = 1 - p.dying/72;                 // 0→1
+    pf = SPR.chef.die[ prog<0.34?0 : prog<0.68?1 : 2 ];
+  } else if(p.throwT>0){
+    pf = SPR.chef.throw;
+  } else if(p.mode==='ladder'){
+    pf = SPR.chef.climb[ phase % SPR.chef.climb.length ]; pflip=false;
+    const moving=(KEY['ArrowUp']||KEY['ArrowDown']); if(moving && (phase&1)) py-=1;
+  } else {
+    const movingH=(KEY['ArrowLeft']||KEY['ArrowRight']);
+    pf = SPR.chef.walk[ movingH ? (phase % SPR.chef.walk.length) : 0 ];
+    if(movingH && (phase&1)) py-=1;              // バウンド
+  }
+  drawSprite(pf, p.x, py, RED, pflip); spriteBudget++;
+
+  // ---- 敵 ----
   for(const e of game.enemies){
-    if(e.dead) continue;
-    if(spriteBudget>=8) break;              // VIC-II 実機準拠: 同時8枚まで
+    if(spriteBudget>=8) break;                   // VIC-II 実機準拠: 同時8枚まで
+    const col0 = (e.kind==='negi' ? GREEN : LTGREEN);
+    if(e.dead){                                  // 潰れ表示（少しの間だけ）
+      if(e.squashT>0){
+        const ex=(e.mode==='ladder'?e.col*8-4:e.x), ey=(e.mode==='ladder'?e.footY:e.cy*8)-FOOT[e.kind];
+        drawSprite(SPR.squash, ex, ey, col0, false); spriteBudget++;
+      }
+      continue;
+    }
     const eClimb = e.mode==='ladder';
     const set = e.kind==='negi' ? SPR.negi : SPR.wakame;
-    const ef = e.stun>0 ? 0 : ((e.anim>>2)&1);
-    const rows = (eClimb ? set.climb : set.walk)[ef];
+    const arr = eClimb ? set.climb : set.walk;
+    const ephase = (e.anim>>2);
+    const ef = e.stun>0 ? 0 : (ephase % arr.length);
+    let bob = (e.stun<=0 && (ephase&1)) ? -1 : 0;
     const ex = eClimb ? e.col*8-4 : e.x;
-    const ey = (eClimb ? e.footY : e.cy*8) - FOOT[e.kind];
-    const col = e.stun>0 ? WHITE : (e.kind==='negi' ? GREEN : LTGREEN);
-    drawSprite(rows, ex, ey, col, eClimb ? false : e.face<0);
+    const ey = (eClimb ? e.footY : e.cy*8) - FOOT[e.kind] + bob;
+    const col = e.stun>0 ? WHITE : col0;
+    drawSprite(arr[ef], ex, ey, col, eClimb ? false : e.face<0);
     spriteBudget++;
   }
-  // 七味の煙
+  // ---- 七味の煙（小→大→拡散）----
   for(const s of game.spices){
     if(spriteBudget>=8) break;
-    drawSprite(SPR.spice, s.x, s.y, ORANGE); spriteBudget++;
+    const puff = s.t>16 ? SPR.spicePuff[0] : s.t>8 ? SPR.spicePuff[1] : SPR.spicePuff[2];
+    drawSprite(puff, s.x, s.y, ORANGE); spriteBudget++;
   }
 }
 function drawHUD(){
